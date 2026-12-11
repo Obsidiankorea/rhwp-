@@ -58,6 +58,19 @@ fn paragraph_at_location<'a>(core: &'a DocumentCore, location: &FieldLocation) -
                     .expect("field shape should own a textbox")
                     .paragraphs[*para_index]
             }
+            NestedEntry::Caption {
+                control_index,
+                para_index,
+            } => {
+                let caption = match &paragraph.controls[*control_index] {
+                    Control::Table(table) => table.caption.as_ref(),
+                    Control::Picture(picture) => picture.caption.as_ref(),
+                    _ => panic!("field path should point at a table or picture caption"),
+                };
+                &caption
+                    .expect("field owner should own a caption")
+                    .paragraphs[*para_index]
+            }
         };
     }
     paragraph

@@ -972,10 +972,12 @@ impl DocumentCore {
                         _ => continue,
                     };
                     // 리스트 표의 `host_para_index` 는 **구역 안 번호**다(본문 번호가 아니다).
+                    // 표·그림의 비셀 리스트는 캡션뿐이라 글상자 편집이 들어갈 자리가 아니다.
                     let list_id = lists
                         .iter()
                         .find(|l| {
-                            !l.is_cell
+                            kind == "shape"
+                                && !l.is_cell
                                 && l.host_list_id == ROOT_LIST_ID
                                 && l.section_index == sec_idx
                                 && l.host_para_index == para_off

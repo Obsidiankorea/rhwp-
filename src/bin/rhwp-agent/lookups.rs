@@ -406,6 +406,14 @@ pub fn run_field_locate(args: &[String]) -> i32 {
                         "control": control_index,
                         "paragraph": para_index,
                     }),
+                    NestedEntry::Caption {
+                        control_index,
+                        para_index,
+                    } => json!({
+                        "kind": "caption",
+                        "control": control_index,
+                        "paragraph": para_index,
+                    }),
                 })
                 .collect();
             json!({

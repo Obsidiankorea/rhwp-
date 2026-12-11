@@ -1033,6 +1033,14 @@ pub(crate) fn collect_field_records(doc: &rhwp::wasm_api::HwpDocument) -> Vec<se
                         "control": control_index,
                         "paragraph": para_index,
                     }),
+                    NestedEntry::Caption {
+                        control_index,
+                        para_index,
+                    } => serde_json::json!({
+                        "kind": "caption",
+                        "control": control_index,
+                        "paragraph": para_index,
+                    }),
                 })
                 .collect();
 

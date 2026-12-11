@@ -797,6 +797,14 @@ fn effective_id(field: &Field, location: &FieldLocation, control_idx: usize) -> 
                 control_index,
                 para_index,
             } => parts.extend_from_slice(&[*control_index, 0, *para_index]),
+            NestedEntry::Caption {
+                control_index,
+                para_index,
+            } => parts.extend_from_slice(&[
+                *control_index,
+                crate::document_core::TABLE_CAPTION_CELL_SENTINEL,
+                *para_index,
+            ]),
         }
     }
     let mut hash: u32 = 2_166_136_261;
@@ -1096,21 +1104,7 @@ impl DocumentCore {
                 .and_then(|section| section.paragraphs.get_mut(location.para_index))
                 .ok_or_else(|| MemoError::insert_failed("문단 위치를 찾을 수 없음"));
         }
-        let path: Vec<(usize, usize, usize)> = location
-            .nested_path
-            .iter()
-            .map(|entry| match entry {
-                NestedEntry::TableCell {
-                    control_index,
-                    cell_index,
-                    para_index,
-                } => (*control_index, *cell_index, *para_index),
-                NestedEntry::TextBox {
-                    control_index,
-                    para_index,
-                } => (*control_index, 0, *para_index),
-            })
-            .collect();
+        let path = self.flat_path(location);
         self.get_cell_paragraph_mut_by_path(location.section_index, location.para_index, &path)
             .map_err(|_| MemoError::insert_failed("문단 위치를 찾을 수 없음"))
     }
@@ -1127,7 +1121,7 @@ impl DocumentCore {
                 .map(|section| &mut section.paragraphs)
                 .ok_or_else(|| MemoError::remove_failed("구역 위치를 찾을 수 없음"));
         }
-        let path = Self::flat_path(location);
+        let path = self.flat_path(location);
         self.get_cell_paragraphs_mut_by_path(location.section_index, location.para_index, &path)
             .map_err(|_| MemoError::remove_failed("문단 위치를 찾을 수 없음"))
     }
@@ -1150,7 +1144,8 @@ impl DocumentCore {
             .last()
             .map(|entry| match entry {
                 NestedEntry::TableCell { para_index, .. }
-                | NestedEntry::TextBox { para_index, .. } => *para_index,
+                | NestedEntry::TextBox { para_index, .. }
+                | NestedEntry::Caption { para_index, .. } => *para_index,
             })
             .unwrap_or(location.para_index);
         let paragraphs = self.memo_paragraphs_mut(location)?;
@@ -1180,22 +1175,10 @@ impl DocumentCore {
         Ok(())
     }
 
-    fn flat_path(location: &FieldLocation) -> Vec<(usize, usize, usize)> {
-        location
-            .nested_path
-            .iter()
-            .map(|entry| match entry {
-                NestedEntry::TableCell {
-                    control_index,
-                    cell_index,
-                    para_index,
-                } => (*control_index, *cell_index, *para_index),
-                NestedEntry::TextBox {
-                    control_index,
-                    para_index,
-                } => (*control_index, 0, *para_index),
-            })
-            .collect()
+    /// 필드 위치를 셀 경로 사슬로 옮긴다. 풀 수 없는 위치는 빈 경로가 되어 셀 경로 API가
+    /// "경로가 비어있습니다"로 거절한다.
+    fn flat_path(&self, location: &FieldLocation) -> Vec<(usize, usize, usize)> {
+        self.field_location_cell_path(location).unwrap_or_default()
     }
 
     /// `insertMemo`: the `{author,text}` JSON argument, then [`Self::insert_memo_at`].
@@ -1499,7 +1482,7 @@ impl DocumentCore {
             );
             self.recompose_paragraph(location.section_index, location.para_index);
         } else {
-            let path = Self::flat_path(&location);
+            let path = self.flat_path(&location);
             let inner_para = path.last().map(|entry| entry.2).unwrap_or(0);
             self.reflow_cell_paragraph_by_path(
                 location.section_index,
@@ -1625,7 +1608,7 @@ impl DocumentCore {
             );
             self.recompose_section(location.section_index);
         } else {
-            let path = Self::flat_path(&location);
+            let path = self.flat_path(&location);
             let inner_para = path.last().map(|entry| entry.2).unwrap_or(0);
             self.reflow_cell_paragraph_by_path(
                 location.section_index,
@@ -1709,7 +1692,7 @@ impl DocumentCore {
                 false,
             )?
         } else {
-            let path = Self::flat_path(&location);
+            let path = self.flat_path(&location);
             self.insert_memo_by_path_checked(
                 location.section_index,
                 location.para_index,
@@ -1792,6 +1775,13 @@ fn memo_json(
                             para_index,
                         } => format!(
                             "{{\"type\":\"textbox\",\"controlIndex\":{},\"paraIndex\":{}}}",
+                            control_index, para_index
+                        ),
+                        NestedEntry::Caption {
+                            control_index,
+                            para_index,
+                        } => format!(
+                            "{{\"type\":\"caption\",\"controlIndex\":{},\"paraIndex\":{}}}",
                             control_index, para_index
                         ),
                     })

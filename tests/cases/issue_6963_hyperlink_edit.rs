@@ -380,6 +380,9 @@ fn target_of(info: &FieldInfo) -> HyperlinkTarget {
                     control_index,
                     para_index,
                 } => (*control_index, 0, *para_index),
+                NestedEntry::Caption { .. } => {
+                    panic!("이 검사의 하이퍼링크는 캡션 안에 없다")
+                }
             })
             .collect(),
     }
