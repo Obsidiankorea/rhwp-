@@ -751,10 +751,10 @@ impl DocumentCore {
                     for caption_para in &mut caption.paragraphs {
                         if caption_para.line_segs.is_empty()
                             && width > 0.0
-                            && caption_para
-                                .controls
-                                .iter()
-                                .all(|c| matches!(c, Control::AutoNumber(_)))
+                            // 누름틀 같은 필드 컨트롤은 글 범위 표식이라 줄 상자를 바꾸지 않는다.
+                            && caption_para.controls.iter().all(|c| {
+                                matches!(c, Control::AutoNumber(_) | Control::Field(_))
+                            })
                             && caption_para.char_count > 0
                             && caption_para.char_shapes.iter().any(|shape| {
                                 styles
@@ -792,7 +792,50 @@ impl DocumentCore {
                         );
                     }
                 }
+                // 글상자 안 개체의 캡션도 같은 계약이다. 내려가지 않으면 글상자 속 표의 저장 줄
+                // 없는 캡션이 기본 줄 높이로만 예약돼 캡션 글이 표 격자와 겹친다.
+                if let Control::Shape(shape) = control {
+                    Self::reflow_unstored_caption_paragraphs_in_text_boxes(
+                        shape,
+                        styles,
+                        dpi,
+                        depth + 1,
+                    );
+                }
             }
+        }
+    }
+
+    /// 도형(묶음이면 그 자식들)의 글상자 문단으로 내려가 [`Self::reflow_unstored_caption_paragraphs`]를 잇는다.
+    fn reflow_unstored_caption_paragraphs_in_text_boxes(
+        shape: &mut crate::model::shape::ShapeObject,
+        styles: &ResolvedStyleSet,
+        dpi: f64,
+        depth: usize,
+    ) {
+        if depth >= 32 {
+            return;
+        }
+        if let crate::model::shape::ShapeObject::Group(group) = shape {
+            for child in &mut group.children {
+                Self::reflow_unstored_caption_paragraphs_in_text_boxes(
+                    child,
+                    styles,
+                    dpi,
+                    depth + 1,
+                );
+            }
+        }
+        if let Some(text_box) = shape
+            .drawing_mut()
+            .and_then(|drawing| drawing.text_box.as_mut())
+        {
+            Self::reflow_unstored_caption_paragraphs(
+                &mut text_box.paragraphs,
+                styles,
+                dpi,
+                depth + 1,
+            );
         }
     }
 

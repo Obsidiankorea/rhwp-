@@ -928,7 +928,19 @@ impl LayoutEngine {
             Alignment::Right => container.x + (container.width - table_width).max(0.0),
             _ => container.x, // 왼쪽 정렬 (기본)
         });
-        let table_y = y_start;
+        // 캡션 띠는 본문 표(`layout_table`)와 같은 규칙이다. `y_start`는 캡션까지 포함한 개체
+        // 상자의 위끝이라 위 캡션이 그 자리에 놓이고 격자는 캡션 높이 + 간격만큼 내려간다.
+        // 한/글이 저장한 글상자 줄 높이도 그 띠를 담는다(실측 HWPUNIT: 줄 6793 = 캡션 1100 +
+        // 간격 283 + 표 5128 + 바깥 위·아래 여백 282). 왼쪽 캡션은 격자를 캡션 폭 + 간격만큼 민다.
+        let caption_height = self.calculate_caption_height(&table.caption, styles);
+        let caption_band = embedded_table_caption_band(
+            table.caption.as_ref(),
+            caption_height,
+            table_width,
+            self.dpi,
+        );
+        let table_x = table_x + caption_band.grid_dx;
+        let table_y = y_start + caption_band.grid_dy;
 
         // 엣지 기반 테두리 수집을 위한 그리드 생성
         use crate::model::style::BorderLine;
@@ -1569,6 +1581,144 @@ impl LayoutEngine {
         }
 
         parent.children.push(table_node);
-        table_y + table_height
+
+        // 캡션. 글상자 안 표는 이 함수만 거치므로 여기서 그리지 않으면 캡션이 통째로 사라진다.
+        // 캡션 글의 주소는 표 칸과 같은 꼴이다: 바깥 경로 + (표 컨트롤, 캡션 칸 65534, 캡션 문단).
+        if let Some(caption) = table.caption.as_ref() {
+            let (cap_x, cap_y) = caption_band.caption_origin(
+                caption,
+                caption_height,
+                y_start,
+                table_x,
+                table_y,
+                table_width,
+                table_height,
+            );
+            let cap_cell_ctx = enclosing_ctx.map(|(_, para_idx, parent_path, table_ci)| {
+                let mut path = parent_path.to_vec();
+                path.push(CellPathEntry {
+                    control_index: table_ci,
+                    cell_index: crate::document_core::TABLE_CAPTION_CELL_SENTINEL,
+                    cell_para_index: 0,
+                    text_direction: 0,
+                });
+                CellContext {
+                    in_textbox: false,
+                    parent_para_index: para_idx,
+                    path,
+                }
+            });
+            self.layout_caption(
+                tree,
+                parent,
+                caption,
+                styles,
+                container,
+                cap_x,
+                caption_band.width,
+                cap_y,
+                bin_data_content,
+                cap_cell_ctx,
+                CaptionOwner::new(
+                    table_section_index,
+                    table_para_index,
+                    table_control_index,
+                    CaptionControlKind::Table,
+                ),
+            );
+        }
+
+        // 아래 캡션은 개체 상자의 아래끝을 늘린다. 위 캡션은 `table_y`에 이미 들어 있다.
+        table_y + table_height + caption_band.below
+    }
+}
+
+/// 글상자 안 표의 캡션이 격자 둘레에 차지하는 띠(px). 캡션이 없으면 모두 0이다.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+struct EmbeddedTableCaptionBand {
+    /// 왼쪽 캡션이 격자를 오른쪽으로 미는 폭(캡션 폭 + 간격).
+    grid_dx: f64,
+    /// 위 캡션이 격자를 아래로 미는 높이(캡션 높이 + 간격).
+    grid_dy: f64,
+    /// 아래 캡션이 격자 아래로 더 차지하는 높이(간격 + 캡션 높이).
+    below: f64,
+    /// 캡션과 격자 사이 간격.
+    spacing: f64,
+    /// 캡션 글 폭. 위·아래는 격자 폭, 왼쪽·오른쪽은 캡션 크기다.
+    width: f64,
+}
+
+/// 본문 표(`layout_table`)와 같은 캡션 띠 규칙: 위·아래 캡션은 높이가 있을 때만 캡션 높이 +
+/// 간격을 세로로 차지하고, 왼쪽 캡션은 캡션 폭 + 간격만큼 격자를 민다. 오른쪽 캡션은 격자를
+/// 움직이지 않는다.
+fn embedded_table_caption_band(
+    caption: Option<&crate::model::shape::Caption>,
+    caption_height: f64,
+    table_width: f64,
+    dpi: f64,
+) -> EmbeddedTableCaptionBand {
+    use crate::model::shape::CaptionDirection;
+    let Some(caption) = caption else {
+        return EmbeddedTableCaptionBand::default();
+    };
+    let spacing = hwpunit_to_px(caption.spacing as i32, dpi);
+    let side_width = hwpunit_to_px(caption.width as i32, dpi);
+    let vertical = if caption_height > 0.0 {
+        caption_height + spacing
+    } else {
+        0.0
+    };
+    let band = EmbeddedTableCaptionBand {
+        spacing,
+        width: table_width,
+        ..Default::default()
+    };
+    match caption.direction {
+        CaptionDirection::Top => EmbeddedTableCaptionBand {
+            grid_dy: vertical,
+            ..band
+        },
+        CaptionDirection::Bottom => EmbeddedTableCaptionBand {
+            below: vertical,
+            ..band
+        },
+        CaptionDirection::Left => EmbeddedTableCaptionBand {
+            grid_dx: side_width + spacing,
+            width: side_width,
+            ..band
+        },
+        CaptionDirection::Right => EmbeddedTableCaptionBand {
+            width: side_width,
+            ..band
+        },
+    }
+}
+
+impl EmbeddedTableCaptionBand {
+    /// 캡션 글 상자의 (x, y). 본문 표(`layout_table`)의 캡션 자리와 같다. `object_top`은 캡션을
+    /// 포함한 개체 상자의 위끝이고 `table_*`은 띠만큼 밀린 격자다.
+    #[allow(clippy::too_many_arguments)]
+    fn caption_origin(
+        &self,
+        caption: &crate::model::shape::Caption,
+        caption_height: f64,
+        object_top: f64,
+        table_x: f64,
+        table_y: f64,
+        table_width: f64,
+        table_height: f64,
+    ) -> (f64, f64) {
+        use crate::model::shape::{CaptionDirection, CaptionVertAlign};
+        let side_y = match caption.vert_align {
+            CaptionVertAlign::Top => table_y,
+            CaptionVertAlign::Center => table_y + (table_height - caption_height).max(0.0) / 2.0,
+            CaptionVertAlign::Bottom => table_y + (table_height - caption_height).max(0.0),
+        };
+        match caption.direction {
+            CaptionDirection::Top => (table_x, object_top),
+            CaptionDirection::Bottom => (table_x, table_y + table_height + self.spacing),
+            CaptionDirection::Left => (table_x - self.width - self.spacing, side_y),
+            CaptionDirection::Right => (table_x + table_width + self.spacing, side_y),
+        }
     }
 }
