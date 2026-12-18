@@ -13,6 +13,8 @@
 //! 같은 차이만큼 옮긴다. 줄·칸 구조 편집(`with_nested_structure`)은 편집한 표와 그 표를
 //! 품은 표들의 높이를 편집 전후 행 내용 높이의 차이만큼 바꾸고, 문단 기준 위아래 배치
 //! 표는 `move_block_below`로 표 아래 저장 줄과 뒤 문단 vpos를 같은 차이만큼 옮긴다(#9754 리뷰).
+//! 글상자 속 표가 자라 글상자 내용이 늘면 글자처럼 취급 글상자가 놓인 본문 저장 줄도 그
+//! 내용을 담게 한다(`grow_textbox_host_row`).
 use super::border_paint_structure::{table_has_border_paint, StructureEdit};
 use crate::document_core::helpers::{get_textbox_at, get_textbox_at_mut};
 use crate::document_core::tac_host_rows::{move_block_below, move_host_row};
@@ -528,6 +530,8 @@ impl DocumentCore {
         path: &CellPath,
     ) {
         let (outer_control, outer_cell, _) = path[0];
+        // 글상자 속 표가 자랐으면 글상자가 놓인 본문 줄도 그 내용을 담게 한다.
+        self.grow_textbox_host_row(section_idx, parent_para_idx, outer_control);
         self.mark_cell_control_dirty(section_idx, parent_para_idx, outer_control);
         self.recompose_section(section_idx);
         self.paginate_if_needed();

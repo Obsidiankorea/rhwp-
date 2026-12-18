@@ -1100,7 +1100,7 @@ impl LayoutEngine {
                 self.resolve_stored_nested_cell_padding(cell, table, styles);
 
             // 셀 내 문단 레이아웃
-            let composed_paras: Vec<_> = cell
+            let mut composed_paras: Vec<_> = cell
                 .paragraphs
                 .iter()
                 .map(|p| crate::renderer::composer::compose_paragraph_in_context(p, styles))
@@ -1129,6 +1129,42 @@ impl LayoutEngine {
                 self.dpi,
             );
             let inner_height = (cell_h - pad_top - pad_bottom).max(0.0);
+
+            // 저장 줄이 없는 칸 문단은 칸 폭으로 다시 줄을 나눈다. 행 높이
+            // (`resolve_row_heights`)와 본문 표 배치(`layout_table`)가 쓰는 것과 같은 줄이다.
+            // 나누지 않은 조판 결과를 그대로 그리면 행 높이를 잰 줄 수와 그리는 줄 수가 달라
+            // 글이 칸을 넘어 다음 행을 덮는다(누름틀을 채워 HWPX로 낸 글상자 속 표).
+            for (comp, para) in composed_paras.iter_mut().zip(&cell.paragraphs) {
+                if !para.line_segs.is_empty() {
+                    continue;
+                }
+                if cell.text_direction == 0 {
+                    crate::renderer::composer::recompose_cell_lines_with_nested_tables(
+                        comp,
+                        para,
+                        inner_width,
+                        styles,
+                        self.dpi,
+                        self.profile.get().stored_geometry_policy(),
+                        self.profile.get().native_hwp5_layout(),
+                        &self.single_line_overflow_cache,
+                        cell.line_wrap == crate::model::table::CELL_LINE_WRAP_SQUEEZE,
+                        |nested| self.nested_table_body_height(nested, styles),
+                    );
+                } else {
+                    crate::renderer::composer::recompose_cell_lines_in_frame(
+                        comp,
+                        para,
+                        crate::renderer::composer::ParagraphBox::content_width_px(
+                            inner_width,
+                            self.dpi,
+                        ),
+                        styles,
+                        self.dpi,
+                        self.profile.get().stored_geometry_policy(),
+                    );
+                }
+            }
             let has_nested = cell
                 .paragraphs
                 .iter()
