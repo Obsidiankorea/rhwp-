@@ -12979,7 +12979,7 @@ impl LayoutEngine {
     }
 
     /// Physical body size; the placement plan owns outer margins separately.
-    fn nested_table_body_height(
+    pub(super) fn nested_table_body_height(
         &self,
         table: &crate::model::table::Table,
         styles: &ResolvedStyleSet,

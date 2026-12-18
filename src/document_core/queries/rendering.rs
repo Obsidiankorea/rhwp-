@@ -5521,7 +5521,9 @@ impl DocumentCore {
             vec![std::collections::HashSet::new(); self.document.sections.len().max(1)];
         self.settle_body_page_fields(&field_breaks);
         // 높이가 바뀐 글자처럼 취급 표의 저장 줄을 맞췄으면 그 줄로 다시 나눈다.
-        if self.sync_tac_host_rows(&tac_host_rows) {
+        // 글상자 속 표도 같다(온전한 쪽 나누기는 재기 전에 맞춘다).
+        let textbox_rows = self.sync_textbox_tac_rows_in(section_index);
+        if self.sync_tac_host_rows(&tac_host_rows) || textbox_rows {
             self.paginate();
         }
         let completed_page_count = self.pagination[section_index].pages.len() as u32;
@@ -5637,6 +5639,9 @@ impl DocumentCore {
             &mut self.document.sections,
             &self.styles,
         );
+        // 글상자 속 글자처럼 취급 표가 저장 높이보다 자랐으면 재기 전에 저장 줄을 맞춘다.
+        // 글상자 안 문단과 글상자가 놓인 본문 줄은 저장 자리 그대로 조판되기 때문이다.
+        self.sync_textbox_tac_rows();
         #[cfg(not(target_arch = "wasm32"))]
         let issue2424_profile_enabled =
             std::env::var("RHWP_2424_PROFILE").is_ok_and(|value| !value.is_empty() && value != "0");
