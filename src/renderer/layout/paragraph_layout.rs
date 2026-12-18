@@ -11668,6 +11668,8 @@ impl LayoutEngine {
         // [#6111] 접힌 안내문의 둘째 조각부터는 마커 shift 대상이 아니다 —
         // shift 를 끝낸 뒤 원래 x 그대로 얹는다.
         let mut wrapped_guide_overlays: Vec<RenderNode> = Vec::new();
+        // 빈 줄의 안내문은 스스로 정렬 자리에 놓인다. 그런 줄은 아래 정렬 보정을 하지 않는다.
+        let mut guide_placed_by_alignment = false;
 
         for fr in &p.field_ranges {
             if let Some(Control::Field(field)) = p.controls.get(fr.control_idx) {
@@ -11858,8 +11860,22 @@ impl LayoutEngine {
                                 guide_alignment,
                                 Some(Alignment::Center) | Some(Alignment::Right)
                             );
+                        guide_placed_by_alignment |= guide_owns_the_line;
+                        // 오른쪽·가운데 정렬 줄은 안내문을 넣은 뒤 줄을 다시 정렬하므로(아래 정렬
+                        // 보정) 안내문이 쓸 수 있는 폭은 줄 상자에서 글이 차지하고 남은 폭이다.
+                        // 안내문 자리에서 줄 오른끝까지로 재면 오른쪽 정렬 줄에서는 거의 0이라
+                        // 안내문이 한 글자씩 접히거나, 접히지 않고 뒤 글을 상자 밖으로 민다.
+                        let aligned_slack = matches!(
+                            guide_alignment,
+                            Some(Alignment::Center) | Some(Alignment::Right)
+                        )
+                        .then(|| line_marker_slack(line_node))
+                        .flatten()
+                        .filter(|slack| *slack >= guide_style.font_size);
                         let wrap_limit = if guide_owns_the_line {
                             line_node.bbox.width
+                        } else if let Some(slack) = aligned_slack {
+                            slack
                         } else if cell_ctx.is_none() && body_w > 0.0 {
                             (body_x + body_w - guide_x).max(0.0)
                         } else if line_right > guide_x {
@@ -12082,6 +12098,47 @@ impl LayoutEngine {
             // → accumulated_shift로 처리됨
             markers[mi].node.bbox.x = shift_x;
             accumulated_shift += mw;
+        }
+        // 정렬 보정. 마커(안내문·조판부호)는 줄을 짠 뒤에 끼워 넣어 뒤 글을 오른쪽으로 밀기만
+        // 한다. 왼쪽·양쪽 정렬 줄은 그대로 맞지만, 오른쪽·가운데 정렬 줄은 마커 폭만큼(가운데는
+        // 절반) 줄 상자 오른쪽으로 벗어난다 — 오른쪽 정렬 캡션의 빈 누름틀 안내문이 뒤 글을
+        // 표 밖으로 밀어냈다. 한/글 편집 화면처럼 마커를 포함한 줄을 다시 정렬한다. 줄 상자
+        // 왼끝보다 앞으로는 가지 않는다. 인쇄 자리(`print_bbox`)는 마커 없는 원래 자리다.
+        if accumulated_shift > 0.0 && !guide_placed_by_alignment {
+            let realign = match styles
+                .para_styles
+                .get(para_style_id as usize)
+                .map(|style| style.alignment)
+            {
+                Some(Alignment::Right) => accumulated_shift,
+                Some(Alignment::Center) => accumulated_shift / 2.0,
+                _ => 0.0,
+            };
+            let content_left = line_node
+                .children
+                .iter()
+                .chain(markers.iter().map(|marker| &marker.node))
+                .filter(|node| node.bbox.width > 0.0)
+                .map(|node| node.bbox.x)
+                .fold(f64::INFINITY, f64::min);
+            let realign = if content_left.is_finite() {
+                realign.min((content_left - line_node.bbox.x).max(0.0))
+            } else {
+                0.0
+            };
+            if realign > 0.0 {
+                for child in line_node.children.iter_mut() {
+                    child.print_bbox.get_or_insert(child.bbox);
+                    child.bbox.x -= realign;
+                }
+                for overlay in wrapped_guide_overlays.iter_mut() {
+                    overlay.bbox.x -= realign;
+                }
+                for marker in markers.iter_mut() {
+                    marker.node.bbox.x -= realign;
+                }
+                accumulated_shift -= realign;
+            }
         }
         // 모든 마커 노드를 children에 추가
         for overlay in wrapped_guide_overlays {
@@ -14036,6 +14093,25 @@ pub fn map_pua_bullet_char(ch: char) -> char {
         // 매핑 없는 PUA 문자는 원본 유지
         _ => ch,
     }
+}
+
+/// 줄 상자에서 이미 놓인 내용(글·글자처럼 개체)이 차지하고 남은 폭(px). 폭 있는 내용이 없으면 `None`.
+fn line_marker_slack(line_node: &RenderNode) -> Option<f64> {
+    let (left, right) = line_node
+        .children
+        .iter()
+        .filter(|child| child.bbox.width > 0.0)
+        .fold(
+            (f64::INFINITY, f64::NEG_INFINITY),
+            |(left, right), child| {
+                (
+                    left.min(child.bbox.x),
+                    right.max(child.bbox.x + child.bbox.width),
+                )
+            },
+        );
+    (left.is_finite() && line_node.bbox.width > 0.0)
+        .then(|| (line_node.bbox.width - (right - left)).max(0.0))
 }
 
 /// HWP COLORREF (0x00BBGGRR) → CSS 색상 문자열 변환
